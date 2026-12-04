@@ -1,0 +1,47 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# env files (secrets stay local)
+.env*
+!.env.example
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# local database and uploaded files
+prisma/*.db
+prisma/*.db-journal
+prisma/schema.postgres.prisma
+public/uploads/
+
+# editor folders
+.claude/
+.vscode/
+.idea/
+desktop.ini
+Thumbs.db

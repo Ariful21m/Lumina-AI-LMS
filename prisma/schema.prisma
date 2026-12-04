@@ -1,0 +1,379 @@
+// AI-LMS — Prisma schema (SQLite)
+// Note: SQLite doesn't support native enums, so role/type/status fields use
+// String with documented allowed values (see src/lib/constants.ts). JSON-shaped
+// fields are stored as String and parsed in code for cross-version safety.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ----------------------------------------------------------------------------
+// Identity & access
+// ----------------------------------------------------------------------------
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         String   @default("STUDENT") // STUDENT | INSTRUCTOR | ADMIN
+  avatarUrl    String?
+  bio          String?
+  // Gamification
+  xp           Int      @default(0)
+  streak       Int      @default(0)
+  lastActiveOn DateTime?
+  gamification Boolean  @default(true) // user can hide XP/levels/badges
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  coursesOwned   Course[]        @relation("InstructorCourses")
+  notifications  Notification[]
+  enrollments    Enrollment[]
+  submissions    Submission[]
+  quizAttempts   QuizAttempt[]
+  lessonProgress LessonProgress[]
+  badges         UserBadge[]
+  xpEvents       XpEvent[]
+  chatSessions   ChatSession[]
+  recommendations Recommendation[]
+  pathSteps      PathStep[]
+  threads        ForumThread[]
+  posts          ForumPost[]
+  certificates   Certificate[]
+}
+
+// ----------------------------------------------------------------------------
+// Courses & content
+// ----------------------------------------------------------------------------
+model Course {
+  id           String   @id @default(cuid())
+  title        String
+  slug         String   @unique
+  description  String
+  category     String   @default("General")
+  level        String   @default("Beginner") // Beginner | Intermediate | Advanced
+  coverColor   String   @default("#6366f1")
+  published    Boolean  @default(false)
+  // Moderation: instructor submits → admin approves/rejects before students see it
+  reviewStatus String   @default("DRAFT") // DRAFT | PENDING | APPROVED | REJECTED
+  reviewNote   String?                    // admin feedback on rejection
+  // Enrollment gating
+  enrollmentPolicy String @default("OPEN") // OPEN | CODE
+  enrollmentCode   String?                 // join code when policy = CODE
+  allowedDomain    String?                 // e.g. "iubat.edu" — institution-only
+  instructorId String
+  instructor   User     @relation("InstructorCourses", fields: [instructorId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  modules      Module[]
+  enrollments  Enrollment[]
+  assignments  Assignment[]
+  quizzes      Quiz[]
+  embeddings   Embedding[]
+  chatSessions ChatSession[]
+  recommendations Recommendation[]
+  pathSteps    PathStep[]
+  threads      ForumThread[]
+  certificates Certificate[]
+}
+
+model Module {
+  id        String   @id @default(cuid())
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title     String
+  order     Int      @default(0)
+  lessons   Lesson[]
+}
+
+model Lesson {
+  id        String   @id @default(cuid())
+  moduleId  String
+  module    Module   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title     String
+  order     Int      @default(0)
+  content   String   @default("") // rich text / notes
+  materials Material[]
+  progress  LessonProgress[]
+}
+
+model Material {
+  id        String   @id @default(cuid())
+  lessonId  String
+  lesson    Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  title     String
+  type      String   @default("NOTE") // VIDEO | PDF | DOC | NOTE | LINK
+  url       String?
+  // Extracted/plain text used as the RAG knowledge source
+  textContent String @default("")
+  createdAt DateTime @default(now())
+  embeddings Embedding[]
+}
+
+model Enrollment {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId    String
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  progress    Float    @default(0) // 0..100
+  note        String   @default("") // student-provided ID/note at join time
+  enrolledAt  DateTime @default(now())
+  completedAt DateTime?
+
+  @@unique([userId, courseId])
+}
+
+model LessonProgress {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId    String
+  lesson      Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  completed   Boolean  @default(false)
+  completedAt DateTime?
+
+  @@unique([userId, lessonId])
+}
+
+// ----------------------------------------------------------------------------
+// Assessment
+// ----------------------------------------------------------------------------
+model Assignment {
+  id          String   @id @default(cuid())
+  courseId    String
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  description String   @default("")
+  dueDate     DateTime?
+  maxPoints   Int      @default(100)
+  createdAt   DateTime @default(now())
+  submissions Submission[]
+}
+
+model Submission {
+  id           String   @id @default(cuid())
+  assignmentId String
+  assignment   Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content      String   @default("")
+  fileUrl      String?
+  status       String   @default("SUBMITTED") // SUBMITTED | GRADED
+  grade        Int?
+  feedback     String?
+  submittedAt  DateTime @default(now())
+
+  @@unique([assignmentId, userId])
+}
+
+model Quiz {
+  id          String   @id @default(cuid())
+  courseId    String
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  description String   @default("")
+  timeLimit   Int?     // minutes
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  questions   Question[]
+  attempts    QuizAttempt[]
+}
+
+model Question {
+  id            String   @id @default(cuid())
+  quizId        String
+  quiz          Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  type          String   @default("MCQ") // MCQ | TRUE_FALSE | SHORT
+  prompt        String
+  options       String   @default("[]") // JSON array of strings
+  correctAnswer String   @default("")
+  explanation   String   @default("")
+  difficulty    String   @default("Medium") // Easy | Medium | Hard
+  points        Int      @default(1)
+  topic         String   @default("")
+  order         Int      @default(0)
+  answers       AttemptAnswer[]
+}
+
+model QuizAttempt {
+  id          String   @id @default(cuid())
+  quizId      String
+  quiz        Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  score       Float    @default(0)
+  maxScore    Float    @default(0)
+  startedAt   DateTime @default(now())
+  submittedAt DateTime?
+  answers     AttemptAnswer[]
+}
+
+model AttemptAnswer {
+  id           String   @id @default(cuid())
+  attemptId    String
+  attempt      QuizAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId   String
+  question     Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  answer       String   @default("")
+  isCorrect    Boolean  @default(false)
+  pointsEarned Float    @default(0)
+  feedback     String   @default("")
+}
+
+// ----------------------------------------------------------------------------
+// AI: RAG tutor, recommendations, adaptive paths
+// ----------------------------------------------------------------------------
+model Embedding {
+  id         String   @id @default(cuid())
+  courseId   String
+  course     Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  materialId String?
+  material   Material? @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  chunk      String   // chunk text
+  vector     String   // JSON array of floats
+  createdAt  DateTime @default(now())
+}
+
+model ChatSession {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title     String   @default("Tutor session")
+  createdAt DateTime @default(now())
+  messages  ChatMessage[]
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  sessionId String
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role      String   // user | assistant
+  content   String
+  sources   String   @default("[]") // JSON array of cited chunk snippets
+  createdAt DateTime @default(now())
+}
+
+model Recommendation {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId  String?
+  course    Course?  @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  type      String   @default("RESOURCE") // RESOURCE | TOPIC | ACTION
+  title     String
+  reason    String   @default("")
+  payload   String   @default("{}")
+  createdAt DateTime @default(now())
+}
+
+model PathStep {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  topic     String
+  reason    String   @default("")
+  status    String   @default("LOCKED") // LOCKED | CURRENT | DONE
+  order     Int      @default(0)
+}
+
+// ----------------------------------------------------------------------------
+// Gamification
+// ----------------------------------------------------------------------------
+model Badge {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  description String
+  icon        String   @default("award")
+  audience    String   @default("STUDENT") // STUDENT | INSTRUCTOR | ALL
+  users       UserBadge[]
+}
+
+model UserBadge {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  badgeId   String
+  badge     Badge    @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  awardedAt DateTime @default(now())
+
+  @@unique([userId, badgeId])
+}
+
+model XpEvent {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amount    Int
+  reason    String
+  createdAt DateTime @default(now())
+}
+
+// ----------------------------------------------------------------------------
+// Discussion forum
+// ----------------------------------------------------------------------------
+model ForumThread {
+  id        String   @id @default(cuid())
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  pinned    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  posts     ForumPost[]
+}
+
+model ForumPost {
+  id        String   @id @default(cuid())
+  threadId  String
+  thread    ForumThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  body      String
+  createdAt DateTime @default(now())
+}
+
+// ----------------------------------------------------------------------------
+// Certificates
+// ----------------------------------------------------------------------------
+model Certificate {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  serial    String   @unique
+  issuedAt  DateTime @default(now())
+
+  @@unique([userId, courseId])
+}
+
+// ----------------------------------------------------------------------------
+// In-app notifications
+// ----------------------------------------------------------------------------
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String   // recipient
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   // COURSE_SUBMITTED | COURSE_APPROVED | COURSE_REJECTED
+  title     String
+  body      String   @default("")
+  linkUrl   String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, read])
+}
